@@ -77,6 +77,8 @@ class Settings:
     embedding_shared_cache: bool = False
     embedding_shared_cache_ttl_seconds: float = 86_400.0
     embedding_shared_cache_max_rows: int = 100_000
+    embedding_tokenizer_json: str | None = None
+    embedding_max_tokens: int = 0
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -107,4 +109,6 @@ class Settings:
             embedding_shared_cache=_bool("EMBEDDING_SHARED_CACHE", False),
             embedding_shared_cache_ttl_seconds=_float("EMBEDDING_SHARED_CACHE_TTL_SECONDS", 86_400.0),
             embedding_shared_cache_max_rows=_int("EMBEDDING_SHARED_CACHE_MAX_ROWS", 100_000),
+            embedding_tokenizer_json=env.get("EMBEDDING_TOKENIZER_JSON") or None,
+            embedding_max_tokens=_int("EMBEDDING_MAX_TOKENS", 0),
         )

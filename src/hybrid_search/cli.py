@@ -176,7 +176,7 @@ async def cmd_ingest_beir(args: argparse.Namespace, settings: Settings) -> int:
     embedder = OpenAICompatibleEmbedder(settings)
     try:
         await _check_dimensions(pool, embedder.dimensions)
-        ingestor = Ingestor(pool, embedder, settings.chunk_max_tokens, settings.chunk_overlap_tokens)
+        ingestor = Ingestor.from_settings(pool, embedder, settings)
         documents = list(iter_corpus(args.dataset))[: args.limit]
         counts = {
             "created": 0,

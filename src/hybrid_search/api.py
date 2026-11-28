@@ -99,9 +99,7 @@ def create_app(
                     f"{active.dimensions}; see docs/adr/0004 for changing models"
                 )
             app.state.pool = pool
-            app.state.ingestor = Ingestor(
-                pool, active, settings.chunk_max_tokens, settings.chunk_overlap_tokens
-            )
+            app.state.ingestor = Ingestor.from_settings(pool, active, settings)
             app.state.search = SearchService.from_settings(pool, active, settings, active_reranker)
             yield
         finally:

@@ -19,6 +19,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "mypy>=1.11", "ruff>=0.6"]
+tokenizer = ["tokenizers>=0.21"]
 
 [project.scripts]
 hybrid-search = "hybrid_search.cli:main"

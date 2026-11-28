@@ -4,16 +4,22 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Literal
 
 from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool
 
-from .chunking import chunk_text
+from .chunking import chunk_text, count_tokens
+from .config import Settings
 from .db import to_vector_literal
 from .embeddings import Embedder
+from .tokenizer import ModelTokenizer
+
+logger = logging.getLogger(__name__)
 
 IngestStatus = Literal["created", "updated", "unchanged"]
 
@@ -37,12 +43,20 @@ def embedding_key(model: str, text: str) -> str:
 
 
 def document_hash(
-    model: str, max_tokens: int, overlap_tokens: int, title: str, text: str, metadata: Mapping[str, Any]
+    model: str,
+    max_tokens: int,
+    overlap_tokens: int,
+    title: str,
+    text: str,
+    metadata: Mapping[str, Any],
+    *,
+    tokenizer_identity: str | None = None,
 ) -> str:
     """Changes whenever the stored chunks would change, including a new model or chunking settings."""
-    payload = json.dumps(
-        [model, max_tokens, overlap_tokens, title, text, metadata], sort_keys=True, ensure_ascii=False
-    )
+    settings_and_contents: list[object] = [model, max_tokens, overlap_tokens, title, text, metadata]
+    if tokenizer_identity is not None:
+        settings_and_contents.append(tokenizer_identity)
+    payload = json.dumps(settings_and_contents, sort_keys=True, ensure_ascii=False)
     return hashlib.sha256(payload.encode()).hexdigest()
 
 
@@ -53,11 +67,33 @@ class Ingestor:
         embedder: Embedder,
         max_tokens: int = 384,
         overlap_tokens: int = 48,
+        *,
+        model_tokenizer: ModelTokenizer | None = None,
+        embedding_max_tokens: int = 0,
+        embedding_document_prefix: str = "",
     ) -> None:
+        if embedding_max_tokens < 0:
+            raise ValueError("EMBEDDING_MAX_TOKENS must be non-negative")
         self._pool = pool
         self._embedder = embedder
         self._max_tokens = max_tokens
         self._overlap_tokens = overlap_tokens
+        self._model_tokenizer = model_tokenizer
+        self._embedding_max_tokens = embedding_max_tokens
+        self._embedding_document_prefix = embedding_document_prefix
+
+    @classmethod
+    def from_settings(cls, pool: AsyncConnectionPool, embedder: Embedder, settings: Settings) -> Ingestor:
+        path = settings.embedding_tokenizer_json
+        return cls(
+            pool,
+            embedder,
+            settings.chunk_max_tokens,
+            settings.chunk_overlap_tokens,
+            model_tokenizer=ModelTokenizer(Path(path)) if path else None,
+            embedding_max_tokens=settings.embedding_max_tokens,
+            embedding_document_prefix=settings.embedding_document_prefix,
+        )
 
     async def upsert(
         self, document_id: str, title: str, text: str, metadata: Mapping[str, Any] | None = None
@@ -73,7 +109,16 @@ class Ingestor:
             raise ValueError("document text must not be empty")
         metadata = dict(metadata or {})
         model = self._embedder.model
-        content_hash = document_hash(model, self._max_tokens, self._overlap_tokens, title, text, metadata)
+        tokenizer = self._model_tokenizer
+        content_hash = document_hash(
+            model,
+            self._max_tokens,
+            self._overlap_tokens,
+            title,
+            text,
+            metadata,
+            tokenizer_identity=tokenizer.identity if tokenizer else None,
+        )
 
         async with self._pool.connection() as conn:
             cursor = await conn.execute("select content_hash from documents where id = %s", (document_id,))
@@ -83,8 +128,27 @@ class Ingestor:
             count = await self._chunk_count(document_id)
             return IngestResult(document_id, "unchanged", count, 0, count)
 
-        chunks = chunk_text(text, self._max_tokens, self._overlap_tokens)
+        chunks = chunk_text(
+            text, self._max_tokens, self._overlap_tokens, token_counter=tokenizer.count if tokenizer else None
+        )
         inputs = [embedding_input(title, chunk.text) for chunk in chunks]
+        if self._embedding_max_tokens:
+            for ordinal, value in enumerate(inputs):
+                provider_text = self._embedding_document_prefix + value
+                size = (
+                    tokenizer.count(provider_text, special_tokens=True)
+                    if tokenizer
+                    else count_tokens(provider_text)
+                )
+                if size > self._embedding_max_tokens:
+                    logger.warning(
+                        "Document %s chunk %d has %s%d embedding tokens (model limit %d)",
+                        document_id,
+                        ordinal,
+                        "" if tokenizer else "about ",
+                        size,
+                        self._embedding_max_tokens,
+                    )
         keys = [embedding_key(model, value) for value in inputs]
 
         stored = await self._stored_embeddings(sorted(set(keys)))
