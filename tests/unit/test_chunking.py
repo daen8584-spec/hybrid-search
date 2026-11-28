@@ -56,3 +56,19 @@ def test_a_sentence_longer_than_the_budget_is_split_by_words() -> None:
 def test_invalid_budgets_are_rejected(max_tokens: int, overlap: int) -> None:
     with pytest.raises(ValueError):
         chunk_text("text", max_tokens=max_tokens, overlap_tokens=overlap)
+
+
+def test_custom_counter_measures_joined_text_and_overlap() -> None:
+    text = "ab.\n\ncd.\n\nef."
+    assert [chunk.text for chunk in chunk_text(text, max_tokens=10, overlap_tokens=3)] == [text]
+
+    chunks = chunk_text(text, max_tokens=10, overlap_tokens=3, token_counter=len)
+
+    assert [chunk.text for chunk in chunks] == ["ab.\n\ncd.", "cd.\n\nef."]
+    assert [chunk.token_count for chunk in chunks] == [8, 8]
+
+
+def test_custom_counter_measures_word_splits_including_spaces() -> None:
+    chunks = chunk_text("abc def ghi", max_tokens=7, overlap_tokens=0, token_counter=len)
+    assert [chunk.text for chunk in chunks] == ["abc def", "ghi"]
+    assert [chunk.token_count for chunk in chunks] == [7, 3]

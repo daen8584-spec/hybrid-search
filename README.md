@@ -236,7 +236,9 @@ This starts the API, PostgreSQL with pgvector and `llama-server` with `nomic-emb
 | `EMBEDDING_QUERY_CACHE_SIZE` | `2048` | Query embeddings kept in memory, least recently used evicted first; `bench` needs at least as many as the dataset has queries for a warm second pass |
 | `EMBEDDING_SHARED_CACHE` | `false` | Also cache query embeddings in PostgreSQL, shared by every API process ([0009](docs/adr/0009-shared-query-embedding-cache.md)) |
 | `EMBEDDING_SHARED_CACHE_TTL_SECONDS`, `EMBEDDING_SHARED_CACHE_MAX_ROWS` | `86400`, `100000` | Lifetime of a shared cache entry, and the number of entries kept |
-| `CHUNK_MAX_TOKENS`, `CHUNK_OVERLAP_TOKENS` | `384`, `48` | Chunk size and overlap, in approximate tokens |
+| `CHUNK_MAX_TOKENS`, `CHUNK_OVERLAP_TOKENS` | `384`, `48` | Chunk size and overlap, using the configured tokenizer when available |
+| `EMBEDDING_TOKENIZER_JSON` | unset | Path to a local `tokenizer.json` for the embedding model |
+| `EMBEDDING_MAX_TOKENS` | `0` | Warn when an embedding input exceeds this context limit. Zero disables the warning. |
 | `HNSW_EF_SEARCH` | `40` | HNSW candidate list size per query; see `ann-sweep` |
 | `FUSION_KEYWORD_WEIGHT` | `1.0` | Weight of the keyword ranking in fusion, relative to the vector ranking; see `tune-fusion` |
 | `BM25_MAX_DF_FRACTION` | `0.1` | Terms in at most this fraction of chunks select keyword candidates; `1.0` scores every matching chunk ([0007](docs/adr/0007-bm25-in-postgresql.md)) |
@@ -319,7 +321,11 @@ docs/adr/         Architecture Decision Records
 ## Limitations
 
 - Keyword search counts document frequencies at query time and skips chunks that contain only very common query terms. Both are exact or measured at this scale; see [0007](docs/adr/0007-bm25-in-postgresql.md) for what changes at a larger one.
-- Token counts used for chunking are approximate and independent of the embedding model's tokenizer. The default chunk size leaves a wide margin below the model's context length.
+- By default, chunking estimates tokens from words and punctuation. Install `hybrid-search[tokenizer]` and
+  set `EMBEDDING_TOKENIZER_JSON` to use the embedding model's local tokenizer for chunk budgets and overlap.
+  Set `EMBEDDING_MAX_TOKENS` to the provider's context limit to log oversized inputs during ingestion.
+  The warning counts the document prefix, title and chunk together and includes tokenizer special tokens
+  when a tokenizer is configured. Reserve space for the prefix and title when setting `CHUNK_MAX_TOKENS`.
 
 ## License
 
